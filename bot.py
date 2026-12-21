@@ -214,11 +214,8 @@ def set_status(order_id: int, status: str) -> None:
 def menu_keyboard() -> dict:
     return {
         "inline_keyboard": [
-            [{"text": "🛒 Купить — 400 ₽", "callback_data": "buy"}],
-            [
-                {"text": "ℹ️ О товаре", "callback_data": "info"},
-                {"text": "💬 Поддержка", "callback_data": "support"},
-            ],
+            [{"text": "400 ₽", "callback_data": "buy"}],
+            [{"text": "💬 Поддержка", "callback_data": "support"}],
         ]
     }
 
@@ -226,10 +223,8 @@ def menu_keyboard() -> dict:
 def info_text() -> str:
     return (
         f"<b>{html.escape(TITLE)}</b>\n\n"
-        f"Стоимость: <b>{PRICE} ₽</b> — бессрочная лицензия.\n\n"
-        "В комплект входит визуальный интерфейс лаунчера. "
-        "Он не выполняет фактическую подмену HWID и не меняет параметры Windows, "
-        "идентификаторы оборудования или файлы игр."
+        f"Стоимость: <b>{PRICE} ₽</b> — навсегда.\n\n"
+        "В комплект входит: демонстрационный лаунчер + инструкция по казино в Rob Run."
     )
 
 
@@ -238,9 +233,10 @@ def payment_text(order_id: int) -> str:
         f"🧾 <b>Заказ №{order_id}</b>\n"
         f"Товар: {html.escape(TITLE)}\n"
         f"К оплате: <b>{PRICE} ₽</b>\n\n"
-        f"<b>Реквизиты для перевода:</b>\n{html.escape(PAYMENT_DETAILS)}\n\n"
-        "После перевода отправьте сюда фото или PDF подтверждения оплаты. "
-        "Администратор проверит поступление средств вручную.\n\n"
+        f"<b>Номер карты для оплаты:</b>\n<code>{html.escape(PAYMENT_DETAILS)}</code>\n\n"
+        "После перевода отправьте сюда фото или PDF чека.\n\n"
+        "⏳ После отправки чека дождитесь подтверждения оплаты администратором. "
+        "Как только оплата будет подтверждена, бот автоматически отправит товар в этот чат.\n\n"
         "Не отправляйте CVV, PIN или пароли."
     )
 
@@ -323,7 +319,8 @@ def handle_proof(message: dict) -> None:
     order = get_order(current["id"])
     send_message(
         chat_id,
-        f"✅ Подтверждение получено. Заказ №{current['id']} отправлен администратору на проверку.",
+        f"✅ Чек по заказу №{current['id']} получен.\n\n"
+        "⏳ Ожидайте подтверждения оплаты. После подтверждения товар будет автоматически отправлен в этот чат.",
     )
     notify_admins(order, message)
 
@@ -341,7 +338,7 @@ def handle_text(message: dict) -> None:
     if command in ("/start", "/menu"):
         send_message(
             chat_id,
-            "👋 Добро пожаловать!\n\n" + info_text() + "\n\nВыберите действие:",
+            info_text() + "\n\nВыберите товар:",
             menu_keyboard(),
         )
         return
@@ -354,7 +351,7 @@ def handle_text(message: dict) -> None:
     if command == "/help":
         send_message(
             chat_id,
-            "Для покупки нажмите «Купить», переведите указанную сумму и отправьте чек "
+            "Для покупки нажмите «400 ₽», переведите указанную сумму и отправьте чек "
             "фотографией или PDF. Проверка выполняется администратором вручную.",
             menu_keyboard(),
         )
