@@ -333,18 +333,25 @@ def handle_text(message: dict) -> None:
     chat_id = message.get("chat", {}).get("id")
     if not user or chat_id is None:
         return
-    if user["id"] in ADMIN_IDS:
-        return
 
     text = (message.get("text") or "").strip()
-    if text.startswith("/start") or text.startswith("/menu"):
+    first_token = text.split(maxsplit=1)[0] if text else ""
+    command = first_token.split("@", 1)[0].lower()
+
+    if command in ("/start", "/menu"):
         send_message(
             chat_id,
             "👋 Добро пожаловать!\n\n" + info_text() + "\n\nВыберите действие:",
             menu_keyboard(),
         )
         return
-    if text.startswith("/help"):
+
+    # Администратор тоже должен получать ответ на /start и /menu.
+    # Остальные обычные сообщения администратора не обрабатываем.
+    if user["id"] in ADMIN_IDS:
+        return
+
+    if command == "/help":
         send_message(
             chat_id,
             "Для покупки нажмите «Купить», переведите указанную сумму и отправьте чек "
@@ -352,7 +359,7 @@ def handle_text(message: dict) -> None:
             menu_keyboard(),
         )
         return
-    if text.startswith("/cancel"):
+    if command == "/cancel":
         current = active_order(user["id"])
         if current and current["status"] in ("awaiting_payment", "retry"):
             set_status(current["id"], "cancelled")
@@ -457,9 +464,26 @@ def ensure_delivery_file() -> None:
         archive.write(source, arcname="GameSpooferLauncher.py")
 
 
+def prepare_polling() -> None:
+    """Проверить токен и подготовить Telegram Bot API к long polling."""
+    bot = api_call("getMe")
+    username = bot.get("username") or "без username"
+    log.info("Подключение к Telegram успешно: @%s (bot_id=%s)", username, bot.get("id"))
+
+    webhook_info = api_call("getWebhookInfo")
+    webhook_url = webhook_info.get("url") or ""
+    if webhook_url:
+        # Не удаляем ожидающие обновления: они будут обработаны через polling.
+        api_call("deleteWebhook", {"drop_pending_updates": False})
+        log.warning("Обнаружен webhook; он отключён для работы long polling.")
+
+    log.info("Long polling готов к приёму сообщений.")
+
+
 def main() -> None:
     init_db()
     ensure_delivery_file()
+    prepare_polling()
     log.info("Бот запущен. Администраторы: %s", sorted(ADMIN_IDS))
     offset = None
 
@@ -469,6 +493,10 @@ def main() -> None:
             if offset is not None:
                 params["offset"] = offset
             updates = api_call("getUpdates", params)
+
+            if updates:
+                log.info("Получено обновлений Telegram: %d", len(updates))
+
             for update in updates:
                 offset = update["update_id"] + 1
                 try:
@@ -476,6 +504,12 @@ def main() -> None:
                         handle_callback(update["callback_query"])
                     elif "message" in update:
                         message = update["message"]
+                        message_text = (message.get("text") or "").strip()
+                        if message_text.startswith("/"):
+                            command = message_text.split(maxsplit=1)[0].split("@", 1)[0]
+                            sender_id = (message.get("from") or {}).get("id")
+                            log.info("Получена команда %s от user_id=%s", command, sender_id)
+
                         if message.get("photo") or message.get("document"):
                             handle_proof(message)
                         else:
@@ -485,10 +519,15 @@ def main() -> None:
         except KeyboardInterrupt:
             log.info("Остановка бота.")
             break
-        except Exception:
+        except Exception as exc:
+            if "terminated by other getUpdates request" in str(exc):
+                log.critical(
+                    "Telegram сообщил о конфликте long polling: запущено несколько "
+                    "экземпляров бота с одним токеном. Оставьте только один worker."
+                )
+                raise SystemExit(1)
             log.exception("Ошибка long polling; повтор через 3 секунды.")
             time.sleep(3)
-
 
 if __name__ == "__main__":
     main()
