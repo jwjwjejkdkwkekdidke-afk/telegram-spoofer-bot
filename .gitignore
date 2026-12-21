@@ -1,0 +1,5 @@
+.env
+orders.sqlite3
+orders.sqlite3-journal
+__pycache__/
+*.py[cod]
