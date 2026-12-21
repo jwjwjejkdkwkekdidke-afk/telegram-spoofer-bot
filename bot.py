@@ -45,7 +45,7 @@ ADMIN_IDS = {
     if value.strip().isdigit()
 }
 PRICE = int(os.getenv("PRODUCT_PRICE", "400"))
-TITLE = os.getenv("PRODUCT_TITLE", "Game Spoofer — визуальный лаунчер")
+TITLE = os.getenv("PRODUCT_TITLE", "Game Spoofer")
 PAYMENT_DETAILS = os.getenv(
     "PAYMENT_DETAILS",
     "Реквизиты ещё не настроены. Напишите администратору.",
@@ -127,6 +127,21 @@ def send_message(chat_id: int, text: str, keyboard: dict | None = None) -> None:
     api_call("sendMessage", data)
 
 
+def edit_message(chat_id: int, message_id: int, text: str, keyboard: dict | None = None) -> None:
+    data = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": text,
+        "parse_mode": "HTML",
+    }
+    if keyboard:
+        data["reply_markup"] = keyboard
+    try:
+        api_call("editMessageText", data)
+    except Exception:
+        log.exception("Не удалось отредактировать сообщение")
+
+
 def answer_callback(callback_id: str, text: str = "") -> None:
     try:
         api_call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text})
@@ -183,7 +198,7 @@ def active_order(user_id: int):
         return connection.execute(
             """
             SELECT * FROM orders
-            WHERE user_id = ? AND status IN ('awaiting_payment', 'retry', 'review')
+            WHERE user_id = ? AND status IN ('awaiting_payment', 'retry', 'review', 'delivering')
             ORDER BY id DESC LIMIT 1
             """,
             (user_id,),
@@ -211,56 +226,125 @@ def set_status(order_id: int, status: str) -> None:
         )
 
 
-def menu_keyboard() -> dict:
+# ============================================================
+# KEYBOARDS
+# ============================================================
+
+def main_menu_keyboard() -> dict:
     return {
         "inline_keyboard": [
-            [{"text": "400 ₽", "callback_data": "buy"}],
+            [{"text": "Spoofer + Казик", "callback_data": "product"}],
             [{"text": "💬 Поддержка", "callback_data": "support"}],
         ]
     }
 
 
-def info_text() -> str:
+def product_keyboard() -> dict:
+    return {
+        "inline_keyboard": [
+            [{"text": f"{PRICE} р - навсегда", "callback_data": "buy"}],
+            [{"text": "⬅️ Назад", "callback_data": "menu"}],
+        ]
+    }
+
+
+def payment_keyboard(order_id: int) -> dict:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "❌ Отмена", "callback_data": f"cancel:{order_id}"},
+                {"text": "✅ Отправил", "callback_data": f"sent:{order_id}"},
+            ]
+        ]
+    }
+
+
+def review_keyboard(order_id: int) -> dict:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "✅ Принять и выдать", "callback_data": f"approve:{order_id}"},
+                {"text": "❌ Отклонить", "callback_data": f"reject:{order_id}"},
+            ]
+        ]
+    }
+
+
+def retry_keyboard(order_id: int) -> dict:
+    return {
+        "inline_keyboard": [
+            [{"text": "📎 Отправить повторно", "callback_data": f"retry:{order_id}"}],
+            [{"text": "⬅️ В меню", "callback_data": "menu"}],
+        ]
+    }
+
+
+# ============================================================
+# TEXTS
+# ============================================================
+
+def main_menu_text() -> str:
     return (
-        f"<b>{html.escape(TITLE)}</b>\n\n"
-        f"Стоимость: <b>{PRICE} ₽</b> — навсегда.\n\n"
-        "В комплект входит: демонстрационный лаунчер + инструкция по казино в Rob Run."
+        "👋 <b>Добро пожаловать в магазин!</b>\n\n"
+        "В комплект входит:\n"
+        "• 🛡 <b>Spoofer</b> — обход блокировок по железу\n"
+        "• 🎰 <b>Инструкция по заработку в казино в Rob Run</b> (рабочий метод)\n\n"
+        "Выберите товар:"
+    )
+
+
+def product_text() -> str:
+    return (
+        "📦 <b>Spoofer + Казик</b>\n\n"
+        "В комплект входит:\n"
+        "• 🛡 <b>Spoofer</b> — обход блокировок по железу\n"
+        "• 🎰 <b>Инструкция по заработку в казино в Rob Run</b> (рабочий метод)\n\n"
+        "Выберите тариф:"
     )
 
 
 def payment_text(order_id: int) -> str:
     return (
         f"🧾 <b>Заказ №{order_id}</b>\n"
-        f"Товар: {html.escape(TITLE)}\n"
-        f"К оплате: <b>{PRICE} ₽</b>\n\n"
+        f"Товар: <b>Spoofer + Казик</b>\n"
+        f"Сумма: <b>{PRICE} ₽</b> — навсегда\n\n"
         f"<b>Номер карты для оплаты:</b>\n<code>{html.escape(PAYMENT_DETAILS)}</code>\n\n"
-        "После перевода отправьте сюда фото или PDF чека.\n\n"
-        "⏳ После отправки чека дождитесь подтверждения оплаты администратором. "
-        "Как только оплата будет подтверждена, бот автоматически отправит товар в этот чат.\n\n"
-        "Не отправляйте CVV, PIN или пароли."
+        "Переведите указанную сумму на карту, затем нажмите кнопку <b>«Отправил»</b>.\n\n"
+        "Если передумали — нажмите <b>«Отмена»</b>."
     )
 
 
-def buy(chat_id: int, user: dict) -> None:
+def review_text(order_id: int) -> str:
+    return (
+        f"⏳ <b>Заказ №{order_id} отправлен на проверку.</b>\n\n"
+        "Пожалуйста, ожидайте подтверждения оплаты администратором.\n"
+        "Как только оплата будет подтверждена, товар автоматически придёт в этот чат."
+    )
+
+
+# ============================================================
+# HANDLERS
+# ============================================================
+
+def start_order(chat_id: int, user: dict) -> None:
     current = active_order(user["id"])
-    if current and current["status"] == "review":
-        send_message(
-            chat_id,
-            f"Заказ №{current['id']} уже передан администратору на проверку. "
-            "Пожалуйста, дождитесь решения.",
-        )
-        return
 
     if current:
+        status = current["status"]
         order_id = current["id"]
-    else:
-        username = user.get("username", "")
-        full_name = " ".join(
-            part for part in (user.get("first_name", ""), user.get("last_name", "")) if part
-        )
-        order_id = make_order(user["id"], username, full_name)
+        if status == "review":
+            send_message(chat_id, review_text(order_id))
+            return
+        if status in ("awaiting_payment", "retry"):
+            send_message(chat_id, payment_text(order_id), payment_keyboard(order_id))
+            return
 
-    send_message(chat_id, payment_text(order_id), menu_keyboard())
+    username = user.get("username", "")
+    full_name = " ".join(
+        part for part in (user.get("first_name", ""), user.get("last_name", "")) if part
+    )
+    order_id = make_order(user["id"], username, full_name)
+    send_message(chat_id, payment_text(order_id), payment_keyboard(order_id))
 
 
 def notify_admins(order, message: dict) -> None:
@@ -286,14 +370,9 @@ def notify_admins(order, message: dict) -> None:
                     f"Username: {username}\n"
                     f"Telegram ID: <code>{user_id}</code>\n"
                     f"Сумма: <b>{PRICE} ₽</b>\n\n"
-                    "Сверьте фактическое поступление средств в банковском приложении."
+                    "Сверьте фактическое поступление средств и нажмите кнопку."
                 ),
-                {
-                    "inline_keyboard": [[
-                        {"text": "✅ Принять и выдать", "callback_data": f"approve:{order_id}"},
-                        {"text": "❌ Отклонить", "callback_data": f"reject:{order_id}"},
-                    ]]
-                },
+                review_keyboard(order_id),
             )
         except Exception:
             log.exception("Не удалось отправить заказ администратору %s", admin_id)
@@ -307,21 +386,20 @@ def handle_proof(message: dict) -> None:
     if not current:
         send_message(
             chat_id,
-            "Сначала оформите заказ кнопкой «Купить», затем отправьте подтверждение оплаты.",
-            menu_keyboard(),
+            "Сначала оформите заказ — нажмите /start и выберите товар.",
+            main_menu_keyboard(),
         )
         return
     if current["status"] == "review":
-        send_message(chat_id, f"Заказ №{current['id']} уже находится на проверке.")
+        send_message(chat_id, f"Заказ №{current['id']} уже на проверке.")
+        return
+    if current["status"] not in ("awaiting_payment", "retry"):
+        send_message(chat_id, "Сейчас нечего подтверждать. Нажмите /start.", main_menu_keyboard())
         return
 
     set_status(current["id"], "review")
     order = get_order(current["id"])
-    send_message(
-        chat_id,
-        f"✅ Чек по заказу №{current['id']} получен.\n\n"
-        "⏳ Ожидайте подтверждения оплаты. После подтверждения товар будет автоматически отправлен в этот чат.",
-    )
+    send_message(chat_id, review_text(current["id"]))
     notify_admins(order, message)
 
 
@@ -336,40 +414,41 @@ def handle_text(message: dict) -> None:
     command = first_token.split("@", 1)[0].lower()
 
     if command in ("/start", "/menu"):
-        send_message(
-            chat_id,
-            info_text() + "\n\nВыберите товар:",
-            menu_keyboard(),
-        )
+        send_message(chat_id, main_menu_text(), main_menu_keyboard())
         return
 
-    # Администратор тоже должен получать ответ на /start и /menu.
-    # Остальные обычные сообщения администратора не обрабатываем.
     if user["id"] in ADMIN_IDS:
         return
 
     if command == "/help":
         send_message(
             chat_id,
-            "Для покупки нажмите «400 ₽», переведите указанную сумму и отправьте чек "
-            "фотографией или PDF. Проверка выполняется администратором вручную.",
-            menu_keyboard(),
+            "Нажмите /start → выберите «Spoofer + Казик» → выберите тариф → "
+            "оплатите по реквизитам → нажмите «Отправил». После проверки товар придёт в чат.",
+            main_menu_keyboard(),
         )
         return
+
     if command == "/cancel":
         current = active_order(user["id"])
         if current and current["status"] in ("awaiting_payment", "retry"):
             set_status(current["id"], "cancelled")
-            send_message(chat_id, "Заказ отменён.", menu_keyboard())
+            send_message(chat_id, "Заказ отменён.", main_menu_keyboard())
         else:
-            send_message(chat_id, "Нет заказа, который можно отменить.")
+            send_message(chat_id, "Нет активного заказа.", main_menu_keyboard())
         return
-    if text:
-        current = active_order(user["id"])
-        if current and current["status"] in ("awaiting_payment", "retry"):
-            send_message(chat_id, "Отправьте подтверждение оплаты фотографией или PDF-документом.")
-        else:
-            send_message(chat_id, "Выберите действие в меню.", menu_keyboard())
+
+    # Любое обычное сообщение во время ожидания оплаты — подсказка
+    current = active_order(user["id"])
+    if current and current["status"] in ("awaiting_payment", "retry"):
+        send_message(
+            chat_id,
+            "Оплатите по реквизитам выше и нажмите <b>«Отправил»</b>. "
+            "Либо <b>«Отмена»</b>.",
+            payment_keyboard(current["id"]),
+        )
+    else:
+        send_message(chat_id, "Выберите действие в меню.", main_menu_keyboard())
 
 
 def handle_callback(query: dict) -> None:
@@ -377,26 +456,97 @@ def handle_callback(query: dict) -> None:
     data = query.get("data", "")
     message = query.get("message", {})
     chat_id = message.get("chat", {}).get("id")
+    message_id = message.get("message_id")
     user = query.get("from", {})
     user_id = user.get("id")
 
-    if data == "buy" and chat_id is not None:
+    # ---------- USER FLOW ----------
+
+    if data == "menu" and chat_id is not None:
         answer_callback(callback_id)
-        buy(chat_id, user)
-        return
-    if data == "info" and chat_id is not None:
-        answer_callback(callback_id)
-        send_message(chat_id, info_text(), menu_keyboard())
-        return
-    if data == "support" and chat_id is not None:
-        answer_callback(callback_id)
-        send_message(chat_id, f"По вопросам заказа: {html.escape(SUPPORT_CONTACT)}", menu_keyboard())
+        send_message(chat_id, main_menu_text(), main_menu_keyboard())
         return
 
-    if data.startswith("retry:") and chat_id is not None:
+    if data == "product" and chat_id is not None:
         answer_callback(callback_id)
-        send_message(chat_id, "Отправьте новое фото или PDF подтверждения оплаты.")
+        send_message(chat_id, product_text(), product_keyboard())
         return
+
+    if data == "support" and chat_id is not None:
+        answer_callback(callback_id)
+        send_message(chat_id, f"По вопросам заказа: {html.escape(SUPPORT_CONTACT)}", main_menu_keyboard())
+        return
+
+    if data == "buy" and chat_id is not None:
+        answer_callback(callback_id)
+        start_order(chat_id, user)
+        return
+
+    if data.startswith("cancel:"):
+        answer_callback(callback_id)
+        raw_id = data.split(":", 1)[1]
+        if not raw_id.isdigit():
+            return
+        order_id = int(raw_id)
+        order = get_order(order_id)
+        if not order or order["user_id"] != user_id:
+            return
+        if order["status"] in ("awaiting_payment", "retry"):
+            set_status(order_id, "cancelled")
+            send_message(chat_id, "Заказ отменён.", main_menu_keyboard())
+        return
+
+    if data.startswith("sent:"):
+        answer_callback(callback_id)
+        raw_id = data.split(":", 1)[1]
+        if not raw_id.isdigit():
+            return
+        order_id = int(raw_id)
+        order = get_order(order_id)
+        if not order or order["user_id"] != user_id:
+            return
+        if order["status"] not in ("awaiting_payment", "retry"):
+            send_message(chat_id, f"Заказ №{order_id} уже в обработке.", main_menu_keyboard())
+            return
+
+        set_status(order_id, "review")
+        send_message(chat_id, review_text(order_id))
+
+        # уведомляем админов с указанием, что платёж ещё нужно проверить
+        for admin_id in ADMIN_IDS:
+            try:
+                send_message(
+                    admin_id,
+                    (
+                        f"💳 <b>Заказ №{order_id} — ожидает подтверждения оплаты</b>\n"
+                        f"Покупатель: {html.escape(order['full_name'] or 'Без имени')}\n"
+                        f"Username: {'@' + html.escape(order['username']) if order['username'] else 'не указан'}\n"
+                        f"Telegram ID: <code>{order['user_id']}</code>\n"
+                        f"Сумма: <b>{PRICE} ₽</b>\n\n"
+                        "Проверьте поступление средств в банке и нажмите кнопку."
+                    ),
+                    review_keyboard(order_id),
+                )
+            except Exception:
+                log.exception("Не удалось уведомить админа %s", admin_id)
+        return
+
+    if data.startswith("retry:"):
+        answer_callback(callback_id)
+        raw_id = data.split(":", 1)[1]
+        if not raw_id.isdigit():
+            return
+        order_id = int(raw_id)
+        order = get_order(order_id)
+        if not order or order["user_id"] != user_id:
+            return
+        if order["status"] != "retry":
+            send_message(chat_id, "Заказ уже обработан.", main_menu_keyboard())
+            return
+        send_message(chat_id, payment_text(order_id), payment_keyboard(order_id))
+        return
+
+    # ---------- ADMIN FLOW ----------
 
     if data.startswith(("approve:", "reject:")):
         if user_id not in ADMIN_IDS:
@@ -417,16 +567,12 @@ def handle_callback(query: dict) -> None:
             answer_callback(callback_id, "Заказ отклонён.")
             send_message(
                 order["user_id"],
-                f"❌ Оплата по заказу №{order_id} не подтверждена. "
+                f"❌ Оплата по заказу №{order_id} не подтверждена.\n"
                 "Проверьте перевод и отправьте подтверждение повторно.",
-                {
-                    "inline_keyboard": [[
-                        {"text": "📎 Отправить чек повторно", "callback_data": f"retry:{order_id}"}
-                    ]]
-                },
+                retry_keyboard(order_id),
             )
             if chat_id:
-                send_message(chat_id, f"Заказ №{order_id} отклонён. Покупатель может отправить чек повторно.")
+                send_message(chat_id, f"Заказ №{order_id} отклонён.")
             return
 
         answer_callback(callback_id, "Оплата одобрена, отправляю файл.")
@@ -439,7 +585,7 @@ def handle_callback(query: dict) -> None:
             )
             set_status(order_id, "delivered")
             if chat_id:
-                send_message(chat_id, f"✅ Заказ №{order_id}: файл успешно отправлен покупателю.")
+                send_message(chat_id, f"✅ Заказ №{order_id}: файл отправлен покупателю.")
         except Exception as exc:
             log.exception("Ошибка выдачи заказа №%s", order_id)
             set_status(order_id, "review")
@@ -462,7 +608,6 @@ def ensure_delivery_file() -> None:
 
 
 def prepare_polling() -> None:
-    """Проверить токен и подготовить Telegram Bot API к long polling."""
     bot = api_call("getMe")
     username = bot.get("username") or "без username"
     log.info("Подключение к Telegram успешно: @%s (bot_id=%s)", username, bot.get("id"))
@@ -470,7 +615,6 @@ def prepare_polling() -> None:
     webhook_info = api_call("getWebhookInfo")
     webhook_url = webhook_info.get("url") or ""
     if webhook_url:
-        # Не удаляем ожидающие обновления: они будут обработаны через polling.
         api_call("deleteWebhook", {"drop_pending_updates": False})
         log.warning("Обнаружен webhook; он отключён для работы long polling.")
 
@@ -525,6 +669,7 @@ def main() -> None:
                 raise SystemExit(1)
             log.exception("Ошибка long polling; повтор через 3 секунды.")
             time.sleep(3)
+
 
 if __name__ == "__main__":
     main()
